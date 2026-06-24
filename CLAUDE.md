@@ -69,11 +69,23 @@ Jest's `--json` schema: the top-level object has `testResults` (array of suite o
 
 ## Test project design
 
-`packages/test-project` is meant to exercise all the output cases `jest-sift` must handle:
+`packages/test-project` is a minimal React app (no bundler — Jest + Babel only) that exercises all output cases `jest-sift` must handle. It uses `@testing-library/react` for component tests.
 
-| File | Purpose |
-|---|---|
-| `__tests__/math.test.js` | Passing and intentionally failing tests |
-| `__tests__/format.test.js` | Snapshot tests (some needing update) |
+**Source files:**
+- `src/math.js` — pure math utils (`add`, `subtract`, `multiply`, `divide`)
+- `src/format.js` — string utils (`truncate`, `capitalize`), also used by `Card`
+- `src/Button.jsx` — renders `<button class="btn btn-{variant}">`, default variant `primary`
+- `src/Card.jsx` — renders `<div class="card">` with `<h2>` title, optional `<p>` body (truncated) and footer
 
-When developing `jest-sift`, run the test project and compare raw Jest JSON against `jest-sift` output to validate the summary.
+**Test suites and their intended outcomes:**
+
+| File | Outcome | Why |
+|---|---|---|
+| `__tests__/math.test.js` | Fully passes | All assertions correct |
+| `__tests__/format.test.js` | Fully passes | All assertions correct |
+| `__tests__/Button.test.jsx` | Partially passes | Inline snapshot uses wrong variant class (`btn-secondary` instead of `btn-primary`) |
+| `__tests__/Card.test.jsx` | Fully fails | Inline snapshot uses wrong elements (`<section>`/`<h1>` vs actual `<div>`/`<h2>`); second test queries for text that doesn't exist |
+
+The `toMatchSnapshot()` test in `Button.test.jsx` writes a new snapshot on first run (always passes). The `toMatchInlineSnapshot(...)` tests carry their expected value inline, so failures are deterministic without pre-seeded snapshot files.
+
+When developing `jest-sift`, run `cd packages/test-project && npm run test:json` and compare raw Jest JSON against the `jest-sift` output.

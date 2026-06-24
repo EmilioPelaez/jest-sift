@@ -1,0 +1,24 @@
+{
+  "name": "jest-sift-test-project",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sample React app used for manually testing jest-sift output",
+  "scripts": {
+    "test": "jest",
+    "test:json": "jest --json 2>/dev/null | node ../jest-sift/bin/jest-sift.js"
+  },
+  "dependencies": {
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.0.0",
+    "@babel/preset-env": "^7.0.0",
+    "@babel/preset-react": "^7.0.0",
+    "@testing-library/jest-dom": "^6.0.0",
+    "@testing-library/react": "^14.0.0",
+    "babel-jest": "^29.0.0",
+    "jest": "^29.0.0",
+    "jest-environment-jsdom": "^29.0.0"
+  }
+}
