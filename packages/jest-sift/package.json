@@ -1,0 +1,17 @@
+{
+  "name": "jest-sift",
+  "version": "0.1.0",
+  "description": "Compact, token-efficient summary of Jest JSON output",
+  "main": "src/index.js",
+  "bin": {
+    "jest-sift": "bin/jest-sift.js"
+  },
+  "scripts": {
+    "test": "jest"
+  },
+  "keywords": ["jest", "testing", "cli", "llm"],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
