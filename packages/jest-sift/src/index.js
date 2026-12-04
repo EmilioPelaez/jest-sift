@@ -50,20 +50,100 @@ function extractLocation(message, suitePath, cwd) {
   return path.relative(cwd, suitePath);
 }
 
+const MAX_RECEIVED = 2000; // chars of unexpected input echoed back
+const MAX_SUITE_ERROR = 800; // chars of a "failed to run" message
+
+function truncate(str, max) {
+  if (str.length <= max) return str;
+  return `${str.slice(0, max)}\n… (${str.length - max} more chars truncated)`;
+}
+
+/**
+ * Anything we don't understand: say so, and show what we got.
+ * @param {string} reason     Why the input was rejected
+ * @param {*} received        Raw string, or an already-parsed value
+ */
+function unexpected(reason, received, { color = false } = {}) {
+  const paint = makePaint(color);
+  const text = typeof received === 'string' ? received : JSON.stringify(received);
+  const shown = text === undefined || text === '' ? '(empty)' : truncate(text, MAX_RECEIVED);
+  return `${paint('red', paint('bold', 'Unexpected input:'))} ${reason}\nReceived:\n${shown}\n`;
+}
+
+/** Returns a reason string if `json` isn't Jest `--json` output, otherwise null. */
+function validate(json) {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+    return 'expected a JSON object from "jest --json"';
+  }
+  if (!Array.isArray(json.testResults)) {
+    return 'missing "testResults" array (is this output from "jest --json"?)';
+  }
+  const bad = json.testResults.findIndex(
+    s => s === null || typeof s !== 'object' || !Array.isArray(s.assertionResults)
+  );
+  if (bad !== -1) return `testResults[${bad}] has no "assertionResults" array`;
+  return null;
+}
+
+/** The useful part of Jest's "Test suite failed to run" message. */
+function extractSuiteError(message) {
+  const clean = stripAnsi(message || '');
+  const details = clean.indexOf('Details:');
+  let body = details >= 0 ? clean.slice(details + 'Details:'.length) : clean;
+  body = body.replace(/^\s*●\s*Test suite failed to run\s*/, '');
+  const lines = body.split('\n').map(l => l.replace(/^ {4}/, '').trimEnd());
+  const stack = lines.findIndex(l => /^\s*at \S/.test(l)); // drop internal stack frames
+  body = (stack >= 0 ? lines.slice(0, stack) : lines).join('\n').trim();
+  return truncate(body || '(no message)', MAX_SUITE_ERROR);
+}
+
+/**
+ * Parse raw stdin text and summarise it. Never throws on bad input.
+ * @returns {{ output: string, valid: boolean }}
+ */
+function siftRaw(raw, opts = {}) {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { output: unexpected('no input on stdin', '', opts), valid: false };
+  }
+  let json;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    return { output: unexpected(`not valid JSON (${err.message})`, raw, opts), valid: false };
+  }
+  const reason = validate(json);
+  if (reason) return { output: unexpected(reason, json, opts), valid: false };
+  return { output: sift(json, opts), valid: true };
+}
+
 /**
  * @param {object} jestJson        Parsed output from `jest --json`
  * @param {object} [opts]
  * @param {string} [opts.cwd]      Base for relative paths (default: process.cwd())
  * @param {boolean} [opts.color]   Emit ANSI colors (default: false)
- * @returns {string}               Compact summary
+ * @returns {string}               Compact summary (or an "Unexpected input" report)
  */
 function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
+  const invalid = validate(jestJson);
+  if (invalid) return unexpected(invalid, jestJson, { color });
+
   const { success, testResults, snapshot } = jestJson;
   const paint = makePaint(color);
   const testFailures = [];
   const snapshotFailures = [];
 
   for (const suite of testResults) {
+    // A suite that failed before running any test (syntax error, bad import, ...)
+    if (suite.status === 'failed' && suite.assertionResults.length === 0) {
+      testFailures.push({
+        label: 'ERROR',
+        name: path.relative(cwd, suite.name || ''),
+        reason: `Test suite failed to run:\n${extractSuiteError(suite.message)}`,
+        location: '',
+      });
+      continue;
+    }
+
     for (const test of suite.assertionResults) {
       if (test.status !== 'failed') continue;
 
@@ -84,7 +164,11 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
   }
 
   const formatBlock = ({ label, name, reason, location }) =>
-    `${paint(label === 'FAIL' ? 'red' : 'yellow', `${label}: ${name}`)}\n${reason}\n${paint('dim', location)}`;
+    [
+      paint(label === 'OBSOLETE' ? 'yellow' : 'red', `${label}: ${name}`),
+      reason,
+      location && paint('dim', location),
+    ].filter(Boolean).join('\n');
 
   // `label: passed/total <noun> Passed`, green when nothing failed, red otherwise
   const header = (label, passed, total, noun, ok) =>
@@ -139,4 +223,4 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
   return parts.join('\n\n') + '\n';
 }
 
-module.exports = { sift };
+module.exports = { sift, siftRaw };

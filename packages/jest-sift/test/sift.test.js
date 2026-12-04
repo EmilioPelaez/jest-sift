@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { sift } = require('../src/index');
+const { sift, siftRaw } = require('../src/index');
 
 // Fixtures were captured from real Jest runs in packages/test-project.
 const cwd = '/Users/emiliomodus/Developer/Projects/jest-sift/packages/test-project';
@@ -63,6 +63,50 @@ test('obsolete snapshots are listed and fail the run', () => {
       '',
     ].join('\n')
   );
+});
+
+test('suite that failed to run is reported with Jest\'s message', () => {
+  const out = sift(load('runtime-error'), { cwd });
+  assert.ok(out.startsWith('Result: 0/0 Tests Passed\n\nTests: 0/0 Tests Passed\n\nERROR: __tests__/tmp.test.js\n'));
+  assert.ok(out.includes('Test suite failed to run:\nSyntaxError:'));
+  assert.ok(out.includes("> 1 | test('a'")); // the code frame survives
+  assert.ok(!out.includes('at parser.next')); // internal stack frames do not
+});
+
+test('unexpected input: says so and shows what was received', () => {
+  const cases = [
+    ['', 'no input on stdin', '(empty)'],
+    ['   \n', 'no input on stdin', '(empty)'],
+    ['hello world', 'not valid JSON', 'hello world'],
+    ['[1,2]', 'expected a JSON object', '[1,2]'],
+    ['{"foo":1}', 'missing "testResults" array', '{"foo":1}'],
+    ['{"testResults":[{"name":"x"}]}', 'testResults[0] has no "assertionResults" array', '{"testResults":[{"name":"x"}]}'],
+  ];
+  for (const [raw, reason, received] of cases) {
+    const { output, valid } = siftRaw(raw, { cwd });
+    assert.strictEqual(valid, false, raw);
+    assert.ok(output.startsWith('Unexpected input: '), raw);
+    assert.ok(output.includes(reason), raw);
+    assert.ok(output.endsWith(`Received:\n${received}\n`), raw);
+  }
+});
+
+test('unexpected input: received text is truncated', () => {
+  const { output } = siftRaw('x'.repeat(5000));
+  assert.ok(output.includes('… (3000 more chars truncated)'));
+  assert.ok(output.length < 2300);
+});
+
+test('sift() itself rejects non-Jest objects instead of throwing', () => {
+  assert.ok(sift({ nope: true }).startsWith('Unexpected input: '));
+  assert.ok(sift(null).startsWith('Unexpected input: '));
+});
+
+test('siftRaw: valid input passes through and is marked valid', () => {
+  const raw = JSON.stringify(load('written'));
+  const { output, valid } = siftRaw(raw, { cwd });
+  assert.strictEqual(valid, true);
+  assert.strictEqual(output, sift(load('written'), { cwd }));
 });
 
 test('color: off by default, on when requested, same text underneath', () => {

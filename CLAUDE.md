@@ -63,6 +63,9 @@ Rules:
 - `Result` is the overall test count from Jest; it is red whenever Jest's `success` is false (including obsolete snapshots).
 - `Tests` counts exclude tests that failed on a snapshot matcher (`toMatchSnapshot`/`toMatchInlineSnapshot`); those are reported under `Snapshots`. Failures follow as `FAIL:` blocks: name, reason (trimmed failure message), `file:line`.
 - `Snapshots` is only emitted when there is snapshot activity (failed, written, updated, or obsolete). Written/updated snapshots are only available from Jest as counts (`N written`, `N updated`). Obsolete snapshots are listed as `OBSOLETE:` blocks with file only (no line).
+- Principle: if we don't get what we expect, say so and show what we received — never silently drop it.
+  - Bad input (empty, not JSON, not Jest `--json` shape) → `Unexpected input: <reason>` then `Received:` with the raw text, truncated at 2000 chars. Goes to stdout (it's what the pipe's reader sees); exit code 1. `siftRaw(raw)` does parse + validate + sift and never throws; `sift(json)` also validates.
+  - A suite that failed before running any test (syntax error, bad import) → `ERROR: <file>` block under `Tests` with Jest's message (code frame kept, stack frames dropped, 800 char cap), no `file:line` line.
 - No timing data, no suite headers — keep output minimal.
 - Color: ANSI colors only when stdout is a TTY. `NO_COLOR` disables, `FORCE_COLOR` (not `0`) enables. Piped/captured output is plain, since escape codes cost LLM tokens. `sift(json, { cwd, color })` takes both as options; the library default is no color.
 
