@@ -7,7 +7,7 @@
     "jest-sift": "bin/jest-sift.js"
   },
   "scripts": {
-    "test": "jest"
+    "test": "node --test"
   },
   "keywords": ["jest", "testing", "cli", "llm"],
   "license": "MIT",

@@ -32,40 +32,45 @@ cd packages/test-project && npx jest __tests__/math.test.js
 # Update snapshots in the test project
 cd packages/test-project && npx jest --updateSnapshot
 
-# Run jest-sift's own tests (once added)
+# Run jest-sift's own tests (node:test; fixtures in test/fixtures are real Jest --json captures)
 cd packages/jest-sift && npm test
 ```
 
 ## Output format
 
 ```
-Result: Success | Failure
+Result: 8/11 Tests Passed
 
-Tests: Success | Failure
+Tests: 8/9 Tests Passed
 
-Test Failed Name
+FAIL: Test Failed Name
 Reason
-File path: line number
+File path:line
 
-Snapshots: Success | Failure
+Snapshots: 1/3 Snapshots Passed
+2 written
 
-Snapshot Failed Name
+FAIL: Snapshot Failed Name
 Reason
-File path: line number
+File path:line
+
+OBSOLETE: snapshot key
+Obsolete snapshot
+File path
 ```
 
 Rules:
-- `Result` is `Success` if all tests and all snapshots passed; otherwise `Failure`.
-- `Tests` section is always present. Failed tests are listed beneath it — one block per failure: name, reason (trimmed failure message), and `file:line` location.
-- `Snapshots` section is only emitted when there is snapshot activity (failed, written, updated, or obsolete). Failed/obsolete snapshots follow the same name/reason/location block pattern.
-- Sections with no failures show only the header line (e.g. `Tests: Success`) with no sub-items.
-- No extra punctuation, no timing data, no suite headers — keep output minimal.
+- `Result` is the overall test count from Jest; it is red whenever Jest's `success` is false (including obsolete snapshots).
+- `Tests` counts exclude tests that failed on a snapshot matcher (`toMatchSnapshot`/`toMatchInlineSnapshot`); those are reported under `Snapshots`. Failures follow as `FAIL:` blocks: name, reason (trimmed failure message), `file:line`.
+- `Snapshots` is only emitted when there is snapshot activity (failed, written, updated, or obsolete). Written/updated snapshots are only available from Jest as counts (`N written`, `N updated`). Obsolete snapshots are listed as `OBSOLETE:` blocks with file only (no line).
+- No timing data, no suite headers — keep output minimal.
+- Color: ANSI colors only when stdout is a TTY. `NO_COLOR` disables, `FORCE_COLOR` (not `0`) enables. Piped/captured output is plain, since escape codes cost LLM tokens. `sift(json, { cwd, color })` takes both as options; the library default is no color.
 
 ## Architecture
 
 The core logic lives in `packages/jest-sift/src/index.js` and exports a single `sift(jestJson)` function that accepts a parsed Jest JSON result object and returns a formatted string. The binary (`bin/jest-sift.js`) handles stdin collection, JSON parsing, and writing the output — it is intentionally thin.
 
-Jest's `--json` schema: the top-level object has `testResults` (array of suite objects), `numFailedTests`, `numPassedTests`, `snapshot` (object with counts), `success` (bool), and timing fields. Each suite has `testFilePath`, `status`, and `testResults` (array of individual test results with `status`, `title`, `ancestorTitles`, `failureMessages`). Failure location (file + line) is parsed from the stack trace in `failureMessages`.
+Jest's `--json` schema: the top-level object has `testResults` (array of suite objects), `numFailedTests`, `numPassedTests`, `snapshot` (object with counts), `success` (bool), and timing fields. Each suite has `name` (absolute path), `status`, `message`, and `assertionResults` (array of individual tests with `status`, `title`, `fullName`, `failureMessages`, `failureDetails`). Snapshot failures are identified by `failureDetails[].matcherResult.name`; failure location (file + line) is parsed from the stack trace in `failureMessages`. `snapshot` has `added`/`updated`/`unmatched`/`matched`/`unchecked` counts plus `uncheckedKeysByFile` (obsolete snapshot names).
 
 ## Test project design
 
