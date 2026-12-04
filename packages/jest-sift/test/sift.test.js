@@ -151,6 +151,31 @@ test('siftRaw: valid input passes through and is marked valid', () => {
   assert.strictEqual(output, sift(load('written'), { cwd }));
 });
 
+test('output does not depend on the order Jest finished the suites in', () => {
+  const base = load('failing');
+  assert.ok(base.testResults.length > 2);
+  const expected = sift(base, { cwd });
+  // every rotation plus the full reversal of the suite list
+  const orders = base.testResults.map((_, i) => [
+    ...base.testResults.slice(i), ...base.testResults.slice(0, i),
+  ]);
+  orders.push([...base.testResults].reverse());
+  for (const testResults of orders) {
+    assert.strictEqual(sift({ ...base, testResults }, { cwd }), expected);
+  }
+  // sorted by file path: Button's snapshot failure comes before Card's
+  assert.ok(expected.indexOf('Button.test.jsx') < expected.indexOf('Card.test.jsx:7'));
+});
+
+test('obsolete snapshots are ordered by file regardless of input order', () => {
+  const base = load('obsolete');
+  const keys = f => ({ filePath: `${cwd}/__tests__/${f}.test.js`, keys: [`${f} 1`] });
+  const a = { ...base, snapshot: { ...base.snapshot, unchecked: 2, uncheckedKeysByFile: [keys('a'), keys('b')] } };
+  const b = { ...base, snapshot: { ...base.snapshot, unchecked: 2, uncheckedKeysByFile: [keys('b'), keys('a')] } };
+  assert.strictEqual(sift(a, { cwd }), sift(b, { cwd }));
+  assert.ok(sift(a, { cwd }).indexOf('OBSOLETE: a 1') < sift(a, { cwd }).indexOf('OBSOLETE: b 1'));
+});
+
 test('color: off by default, on when requested, same text underneath', () => {
   const plain = sift(load('failing'), { cwd });
   const colored = sift(load('failing'), { cwd, color: true });

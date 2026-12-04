@@ -196,7 +196,11 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
   const testFailures = [];
   const snapshotFailures = [];
 
-  for (const suite of testResults) {
+  // Jest reports suites in the order they finish (parallel workers), which varies run to
+  // run. Sort by path so identical failures always produce identical output.
+  const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+  for (const suite of [...testResults].sort(byName)) {
     // A suite that failed before running any test (syntax error, bad import, ...)
     if (suite.status === 'failed' && suite.assertionResults.length === 0) {
       testFailures.push({
@@ -257,7 +261,7 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
     snapshot || {};
   if (added + updated + unmatched + unchecked > 0) {
     // Obsolete snapshots are listed by name; Jest gives no line number for them.
-    const obsolete = uncheckedKeysByFile.flatMap(({ filePath, keys }) =>
+    const obsolete = [...uncheckedKeysByFile].sort((a, b) => byName({ name: a.filePath }, { name: b.filePath })).flatMap(({ filePath, keys }) =>
       keys.map(key => ({
         label: 'OBSOLETE',
         name: key,
