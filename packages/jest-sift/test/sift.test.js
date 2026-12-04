@@ -151,6 +151,130 @@ test('siftRaw: valid input passes through and is marked valid', () => {
   assert.strictEqual(output, sift(load('written'), { cwd }));
 });
 
+test('skipped and todo tests are counted, nested names are kept whole', () => {
+  assert.strictEqual(
+    sift(load('pending'), { cwd }),
+    [
+      'Result: 4/11 Tests Passed (3 skipped, 2 todo)',
+      '',
+      'Tests: 4/11 Tests Passed (3 skipped, 2 todo)',
+      '',
+      'FAIL: outer middle inner deeply nested FAILS',
+      'Expected: 5, Received: 4',
+      '__tests__/pending.test.js:39',
+      '',
+      'FAIL: add table add(2, 2) = 5',
+      'Expected: 5, Received: 4',
+      '__tests__/pending.test.js:51',
+      '',
+    ].join('\n')
+  );
+});
+
+test('a failing afterAll hook is reported even though every test passed', () => {
+  const out = sift(load('hook-after'), { cwd });
+  assert.ok(out.startsWith('Result: 1/1 Tests Passed\n\nTests: 1/1 Tests Passed\n\nERROR: __tests__/tmp-after.test.js\n'));
+  assert.ok(out.includes('Test suite failed to run:\nteardown exploded'));
+  assert.ok(out.includes('> 1 | afterAll('));
+});
+
+test('a throwing beforeAll fails every test in the suite with its message', () => {
+  assert.strictEqual(
+    sift(load('hook-before'), { cwd }),
+    [
+      'Result: 0/2 Tests Passed',
+      '',
+      'Tests: 0/2 Tests Passed',
+      '',
+      'FAIL: t1',
+      'setup exploded',
+      '__tests__/tmp-before.test.js:1',
+      '',
+      'FAIL: t2',
+      'setup exploded',
+      '__tests__/tmp-before.test.js:1',
+      '',
+    ].join('\n')
+  );
+});
+
+test('a describe block that throws is a suite error', () => {
+  const out = sift(load('describe-throws'), { cwd });
+  assert.ok(out.startsWith('Result: 0/0 Tests Passed\n\nTests: 0/0 Tests Passed\n\nERROR: __tests__/tmp-describe.test.js\n'));
+  assert.ok(out.includes('describe exploded'));
+});
+
+test('--ci with a missing snapshot says the snapshot was not written', () => {
+  assert.strictEqual(
+    sift(load('ci-missing'), { cwd }),
+    [
+      'Result: 0/1 Tests Passed',
+      '',
+      'Tests: 0/0 Tests Passed',
+      '',
+      'Snapshots: 0/1 Snapshots Passed',
+      '',
+      'FAIL: t',
+      'New snapshot not written (CI mode; run with -u to write it)',
+      '__tests__/tmp-ci.test.js:1',
+      '',
+    ].join('\n')
+  );
+});
+
+test('an obsolete snapshot file fails the run and is named', () => {
+  assert.strictEqual(
+    sift(load('orphan-file'), { cwd }),
+    [
+      'Result: 4/4 Tests Passed',
+      '',
+      'Tests: 4/4 Tests Passed',
+      '',
+      'Snapshots: 0/0 Snapshots Passed',
+      '',
+      'OBSOLETE: __tests__/__snapshots__/tmp-orphan.test.js.snap',
+      'Obsolete snapshot file',
+      '',
+    ].join('\n')
+  );
+});
+
+test('an obsolete snapshot file deleted with -u is only a count', () => {
+  assert.strictEqual(
+    sift(load('orphan-file-updated'), { cwd }),
+    [
+      'Result: 4/4 Tests Passed',
+      '',
+      'Tests: 4/4 Tests Passed',
+      '',
+      'Snapshots: 0/0 Snapshots Passed',
+      '1 snapshot file removed',
+      '',
+    ].join('\n')
+  );
+});
+
+test('--updateSnapshot run reports the updated count and succeeds', () => {
+  assert.strictEqual(
+    sift(load('updated'), { cwd }),
+    [
+      'Result: 1/1 Tests Passed',
+      '',
+      'Tests: 1/1 Tests Passed',
+      '',
+      'Snapshots: 1/1 Snapshots Passed',
+      '1 updated',
+      '',
+    ].join('\n')
+  );
+});
+
+test('empty stdin hints that Jest itself may have failed (e.g. no tests found)', () => {
+  const { output, valid } = siftRaw('');
+  assert.strictEqual(valid, false);
+  assert.ok(output.includes('check its stderr'));
+});
+
 test('output does not depend on the order Jest finished the suites in', () => {
   const base = load('failing');
   assert.ok(base.testResults.length > 2);

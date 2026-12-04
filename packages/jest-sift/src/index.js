@@ -20,6 +20,10 @@ function extractReason(message) {
 
   // Snapshot failure — pull the first meaningful diff pair
   if (clean.includes('Snapshot name:')) {
+    // --ci refuses to write new snapshots; there is no diff, so say what happened
+    if (clean.includes('New snapshot was not written')) {
+      return 'New snapshot not written (CI mode; run with -u to write it)';
+    }
     const lines = clean.split('\n');
     const removed = lines.find(l => /^-\s/.test(l) && !/^-\s+Snapshot/.test(l));
     const added   = lines.find(l => /^\+\s/.test(l) && !/^\+\s+Received/.test(l));
@@ -167,7 +171,11 @@ function extractSuiteError(message) {
  */
 function siftRaw(raw, opts = {}) {
   if (typeof raw !== 'string' || raw.trim() === '') {
-    return { output: unexpected('no input on stdin', '', opts), valid: false };
+    // Jest prints nothing to stdout when it can't run at all (e.g. no tests found).
+    return {
+      output: unexpected('no input on stdin (Jest may have failed before producing JSON; check its stderr)', '', opts),
+      valid: false,
+    };
   }
   let json;
   try {
@@ -201,8 +209,10 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
   const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
   for (const suite of [...testResults].sort(byName)) {
-    // A suite that failed before running any test (syntax error, bad import, ...)
-    if (suite.status === 'failed' && suite.assertionResults.length === 0) {
+    // A suite Jest marks failed although no individual test did: it never ran
+    // (syntax error, bad import, a throwing describe) or a hook outside any test failed
+    // (afterAll). Without this the run would look green with a failing Result.
+    if (suite.status === 'failed' && !suite.assertionResults.some(t => t.status === 'failed')) {
       testFailures.push({
         label: 'ERROR',
         name: path.relative(cwd, suite.name || ''),
@@ -239,36 +249,62 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
     ].filter(Boolean).join('\n');
 
   // `label: passed/total <noun> Passed`, green when nothing failed, red otherwise
-  const header = (label, passed, total, noun, ok) =>
-    paint(ok ? 'green' : 'red', paint('bold', `${label}:`) + ` ${passed}/${total} ${noun} Passed`);
+  const header = (label, passed, total, noun, ok, extra = '') =>
+    paint(ok ? 'green' : 'red', paint('bold', `${label}:`) + ` ${passed}/${total} ${noun} Passed${extra}`);
 
   const parts = [];
 
+  // Jest counts skipped and todo tests in the total, so say how many never ran.
+  const { numPassedTests = 0, numTotalTests = 0, numPendingTests = 0, numTodoTests = 0 } = jestJson;
+  const notRun = [
+    numPendingTests > 0 && `${numPendingTests} skipped`,
+    numTodoTests > 0 && `${numTodoTests} todo`,
+  ].filter(Boolean);
+  const notRunNote = notRun.length ? ` (${notRun.join(', ')})` : '';
+
   // Result — overall test count, red if Jest reports any failure (incl. obsolete snapshots)
-  const { numPassedTests = 0, numTotalTests = 0 } = jestJson;
-  parts.push(header('Result', numPassedTests, numTotalTests, 'Tests', Boolean(success)));
+  parts.push(header('Result', numPassedTests, numTotalTests, 'Tests', Boolean(success), notRunNote));
 
   // Tests — excludes tests that failed on a snapshot (reported under Snapshots)
   const testsTotal = numTotalTests - snapshotFailures.length;
-  let testsSection = header('Tests', numPassedTests, testsTotal, 'Tests', testFailures.length === 0);
+  let testsSection = header(
+    'Tests', numPassedTests, testsTotal, 'Tests', testFailures.length === 0, notRunNote
+  );
   if (testFailures.length > 0) {
     testsSection += '\n\n' + testFailures.map(formatBlock).join('\n\n');
   }
   parts.push(testsSection);
 
   // Snapshots — only when there is snapshot activity
-  const { added = 0, updated = 0, unmatched = 0, unchecked = 0, matched = 0, uncheckedKeysByFile = [] } =
-    snapshot || {};
-  if (added + updated + unmatched + unchecked > 0) {
+  const {
+    added = 0, updated = 0, unmatched = 0, unchecked = 0, matched = 0,
+    uncheckedKeysByFile = [], filesRemovedList = [], didUpdate = false,
+  } = snapshot || {};
+  if (added + updated + unmatched + unchecked + filesRemovedList.length > 0) {
     // Obsolete snapshots are listed by name; Jest gives no line number for them.
-    const obsolete = [...uncheckedKeysByFile].sort((a, b) => byName({ name: a.filePath }, { name: b.filePath })).flatMap(({ filePath, keys }) =>
-      keys.map(key => ({
+    const byPath = (a, b) => byName({ name: a }, { name: b });
+    const obsolete = [...uncheckedKeysByFile]
+      .sort((a, b) => byPath(a.filePath, b.filePath))
+      .flatMap(({ filePath, keys }) =>
+        keys.map(key => ({
+          label: 'OBSOLETE',
+          name: key,
+          reason: 'Obsolete snapshot',
+          location: path.relative(cwd, filePath),
+        }))
+      );
+
+    // A whole snapshot file with no test. Without -u it is obsolete (and fails the run);
+    // with -u Jest has deleted it, which is only worth a count.
+    const removedFiles = [...filesRemovedList].sort(byPath);
+    if (!didUpdate) {
+      obsolete.push(...removedFiles.map(f => ({
         label: 'OBSOLETE',
-        name: key,
-        reason: 'Obsolete snapshot',
-        location: path.relative(cwd, filePath),
-      }))
-    );
+        name: path.relative(cwd, f),
+        reason: 'Obsolete snapshot file',
+        location: '',
+      })));
+    }
     const failures = [...snapshotFailures, ...obsolete];
 
     const snapTotal = matched + unmatched + added + updated;
@@ -280,6 +316,9 @@ function sift(jestJson, { cwd = process.cwd(), color = false } = {}) {
     const counts = [];
     if (added > 0) counts.push(`${added} written`);
     if (updated > 0) counts.push(`${updated} updated`);
+    if (didUpdate && removedFiles.length > 0) {
+      counts.push(`${removedFiles.length} snapshot file${removedFiles.length > 1 ? 's' : ''} removed`);
+    }
     if (counts.length > 0) snapshotsSection += '\n' + paint('yellow', counts.join(', '));
 
     if (failures.length > 0) {
