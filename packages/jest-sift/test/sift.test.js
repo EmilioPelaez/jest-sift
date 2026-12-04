@@ -65,6 +65,48 @@ test('obsolete snapshots are listed and fail the run', () => {
   );
 });
 
+test('matcher failures: reasons carry the actual values, locations hit the assertion', () => {
+  const T = '__tests__/matchers.test.js';
+  const expectedBlocks = [
+    ['toBe on numbers', 'Expected: 5, Received: 4', `${T}:10`],
+    ['toBe on strings', 'Expected: "world", Received: "hello"', `${T}:14`],
+    ['toEqual on objects', 'Expected: 3, Received: 2', `${T}:18`],
+    ['toEqual with many differences', [
+      'Expected → Received:',
+      'active: false → true',
+      'age: 31 → 30',
+      'city: "Rome" → "Oslo"',
+      'id: 2 → 1',
+      'name: "Bob" → "Ann"',
+      'role: "user" → "admin"',
+      '… 2 more',
+    ].join('\n'), `${T}:24`],
+    ['toContain', 'Expected value: 4, Received array: [1, 2, 3]', `${T}:28`],
+    ['toHaveLength', 'Expected length: 5, Received length: 3, Received array: [1, 2, 3]', `${T}:32`],
+    ['toBeTruthy', 'toBeTruthy(): Received: 0', `${T}:36`],
+    ['toBeNull', 'toBeNull(): Received: 1', `${T}:40`],
+    ['toMatch', 'Expected pattern: /goodbye/, Received string: "hello world"', `${T}:44`],
+    ['not.toBe', 'Expected: not 3', `${T}:48`],
+    ['toThrow when nothing throws', 'Expected substring: "Division by zero", Received function did not throw', `${T}:52`],
+    // location is the assertion in the test file, not where the code under test threw
+    ['toThrow with a different message', 'Expected substring: "Something else", Received message: "Division by zero"', `${T}:56`],
+    ['toHaveBeenCalledWith', 'Expected: "expected", Received: "actual", Number of calls: 1', `${T}:62`],
+    ['rejects expected but promise resolves', 'rejects.toThrow(): Received promise resolved instead of rejected, Resolved to value: 1', `${T}:66`],
+    // a plain error points at where it was thrown
+    ['error thrown by the code under test', 'Division by zero', 'src/math.js:7'],
+    ['async test times out', 'Exceeded timeout of 100 ms for a test.', `${T}:73`],
+  ];
+  const out = sift(load('matchers'), { cwd });
+  assert.ok(out.startsWith('Result: 0/16 Tests Passed\n\nTests: 0/16 Tests Passed\n\n'));
+  for (const [title, reason, location] of expectedBlocks) {
+    assert.ok(
+      out.includes(`FAIL: failing matchers ${title}\n${reason}\n${location}\n`),
+      `block for "${title}" not found in:\n${out}`
+    );
+  }
+  assert.ok(!out.includes('Object.is equality')); // generic matcher header is gone
+});
+
 test('suite that failed to run is reported with Jest\'s message', () => {
   const out = sift(load('runtime-error'), { cwd });
   assert.ok(out.startsWith('Result: 0/0 Tests Passed\n\nTests: 0/0 Tests Passed\n\nERROR: __tests__/tmp.test.js\n'));

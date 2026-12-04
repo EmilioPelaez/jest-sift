@@ -63,6 +63,8 @@ Rules:
 - `Result` is the overall test count from Jest; it is red whenever Jest's `success` is false (including obsolete snapshots).
 - `Tests` counts exclude tests that failed on a snapshot matcher (`toMatchSnapshot`/`toMatchInlineSnapshot`); those are reported under `Snapshots`. Failures follow as `FAIL:` blocks: name, reason (trimmed failure message), `file:line`.
 - `Snapshots` is only emitted when there is snapshot activity (failed, written, updated, or obsolete). Written/updated snapshots are only available from Jest as counts (`N written`, `N updated`). Obsolete snapshots are listed as `OBSOLETE:` blocks with file only (no line).
+- Failure reasons (`extractReason`): matcher errors (`expect(received).toX(...)`) are reduced to their detail lines — `Expected: 5, Received: 4`. Matchers that print no expected value keep their name (`toBeTruthy(): Received: 0`). `toEqual`-style diffs become `Expected: a, Received: b` for one change, or `Expected → Received:` plus `key: a → b` pairs (max 6) for several. Plain errors and `thrown: "..."` (timeouts) use their first sentence. Source code frames and stack traces are always dropped.
+- Failure location: for matcher failures, the line of the assertion in the test file; for other errors, the first non-`node_modules` frame (where it was thrown).
 - Principle: if we don't get what we expect, say so and show what we received — never silently drop it.
   - Bad input (empty, not JSON, not Jest `--json` shape) → `Unexpected input: <reason>` then `Received:` with the raw text, truncated at 2000 chars. Goes to stdout (it's what the pipe's reader sees); exit code 1. `siftRaw(raw)` does parse + validate + sift and never throws; `sift(json)` also validates.
   - A suite that failed before running any test (syntax error, bad import) → `ERROR: <file>` block under `Tests` with Jest's message (code frame kept, stack frames dropped, 800 char cap), no `file:line` line.
@@ -92,6 +94,7 @@ Jest's `--json` schema: the top-level object has `testResults` (array of suite o
 | `__tests__/math.test.js` | Fully passes | All assertions correct |
 | `__tests__/format.test.js` | Fully passes | All assertions correct |
 | `__tests__/Button.test.jsx` | Partially passes | Inline snapshot uses wrong variant class (`btn-secondary` instead of `btn-primary`) |
+| `__tests__/matchers.test.js` | Fully fails (16 tests) | One test per kind of failure message: `toBe`, `toEqual` (single and many diffs), `toContain`, `toHaveLength`, `toBeTruthy`, `toBeNull`, `toMatch`, `.not`, `toThrow` (2 ways), `toHaveBeenCalledWith`, `rejects`, an error thrown by the code under test, and an async timeout. Used to develop reason extraction; captured as `packages/jest-sift/test/fixtures/matchers.json` |
 | `__tests__/Card.test.jsx` | Fully fails | Inline snapshot uses wrong elements (`<section>`/`<h1>` vs actual `<div>`/`<h2>`); second test queries for text that doesn't exist |
 
 The `toMatchSnapshot()` test in `Button.test.jsx` writes a new snapshot on first run (always passes). The `toMatchInlineSnapshot(...)` tests carry their expected value inline, so failures are deterministic without pre-seeded snapshot files.

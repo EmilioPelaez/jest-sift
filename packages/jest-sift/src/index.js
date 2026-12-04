@@ -31,23 +31,87 @@ function extractReason(message) {
     return 'Snapshot mismatch';
   }
 
-  // Regular failure — first line, strip error-type prefix, trim at first sentence end
-  const firstLine = clean.split('\n')[0].replace(/^[\w]*Error: /, '').trim();
-  const sentenceEnd = firstLine.search(/\.\s/);
-  return sentenceEnd > 0 ? firstLine.slice(0, sentenceEnd + 1) : firstLine;
+  const lines = errorBody(clean);
+  const header = (lines[0] || '').replace(/^[\w$]*Error: /, '').trim();
+
+  // Matcher failure: `expect(received).toBe(expected) // note`, details below
+  const matcher = /^expect\((?:[^()]|\(\))*\)\.(.+?)(?:\s+\/\/.*)?$/.exec(header);
+  if (matcher) {
+    const chain = matcher[1].replace(/\((?:\.\.\.)?expected\)/, '()');
+    return matcherReason(chain, lines.slice(1));
+  }
+
+  // Anything else: `thrown: "..."` (timeouts, thrown strings) or a plain error message.
+  let first = header.replace(/^thrown: "?/, '').replace(/"$/, '');
+  const sentenceEnd = first.search(/\.\s/);
+  if (sentenceEnd > 0) first = first.slice(0, sentenceEnd + 1);
+  return first;
+}
+
+/** Message lines without the stack trace or the source code frame. */
+function errorBody(clean) {
+  const lines = clean.split('\n');
+  const end = lines.findIndex(l => /^ {4}at \S/.test(l) || /^\s*>?\s*\d+ \|/.test(l));
+  return (end >= 0 ? lines.slice(0, end) : lines).map(l => l.trimEnd());
+}
+
+const MAX_REASON = 300;
+const MAX_DIFF_LINES = 6;
+const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** One-line (or short diff) summary of a matcher's detail lines. */
+function matcherReason(chain, body) {
+  // Diff output (toEqual, toStrictEqual, toMatchObject): "- Expected  - 1 / + Received  + 1"
+  if (body.some(l => /^- Expected\s+- \d+/.test(l))) {
+    const changed = body.filter(l => /^[-+]\s/.test(l) && !/^[-+] (Expected|Received)\s/.test(l));
+    const text = l => l.slice(1).trim().replace(/,$/, '');
+    const removed = changed.filter(l => l[0] === '-').map(text);
+    const added = changed.filter(l => l[0] === '+').map(text);
+    if (removed.length === 1 && added.length === 1) {
+      return clip(`Expected: ${removed[0]}, Received: ${added[0]}`, MAX_REASON);
+    }
+    // Jest prints all "-" lines before the matching "+" lines, so pair them back up.
+    if (removed.length === added.length) {
+      const pair = (r, a) => {
+        const rk = /^("[^"]+"|[\w$]+): (.*)$/.exec(r);
+        const ak = /^("[^"]+"|[\w$]+): (.*)$/.exec(a);
+        return rk && ak && rk[1] === ak[1]
+          ? `${rk[1].replace(/^"|"$/g, '')}: ${clip(rk[2], 80)} → ${clip(ak[2], 80)}`
+          : `${clip(r, 80)} → ${clip(a, 80)}`;
+      };
+      const pairs = removed.slice(0, MAX_DIFF_LINES).map((r, i) => pair(r, added[i]));
+      if (removed.length > MAX_DIFF_LINES) pairs.push(`… ${removed.length - MAX_DIFF_LINES} more`);
+      return ['Expected → Received:', ...pairs].join('\n');
+    }
+    // Uneven add/remove: show a few of each, marked.
+    const some = (arr, mark) => arr.slice(0, 3).map(s => `${mark} ${clip(s, 100)}`);
+    const hidden = Math.max(0, removed.length - 3) + Math.max(0, added.length - 3);
+    return [...some(removed, '-'), ...some(added, '+'), ...(hidden ? [`… ${hidden} more`] : [])].join('\n');
+  }
+
+  // Key/value detail lines: "Expected: 5" / "Received: 4"
+  const parts = body.map(l => l.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  let text = parts.join(', ');
+  // Matchers like toBeTruthy only print "Received: …", so keep the matcher name.
+  if (!parts.some(p => /^Expected/.test(p))) text = text ? `${chain}: ${text}` : chain;
+  return clip(text, MAX_REASON);
 }
 
 function extractLocation(message, suitePath, cwd) {
   const clean = stripAnsi(message || '');
-  const frameRe = /at .+? \((.+?):(\d+):\d+\)/g;
-  let match;
-  while ((match = frameRe.exec(clean)) !== null) {
-    const [, filePath, line] = match;
-    if (!filePath.includes('node_modules')) {
-      return `${path.relative(cwd, filePath)}:${line}`;
-    }
-  }
-  return path.relative(cwd, suitePath);
+  const frames = [...clean.matchAll(/at .+? \((.+?):(\d+):\d+\)/g)]
+    .map(([, filePath, line]) => ({ filePath, line }))
+    .filter(f => !f.filePath.includes('node_modules'));
+
+  // A failed assertion belongs to the test file's line. Other errors (thrown by the
+  // code under test) point at the first non-library frame, where it was thrown.
+  const isMatcher = /^[\w$]*Error: expect\(/.test(clean);
+  const frame = (isMatcher && frames.find(f => f.filePath === suitePath)) || frames[0];
+  if (!frame) return path.relative(cwd, suitePath);
+
+  // Frames inside a code frame can already be relative to the project root.
+  const file = path.isAbsolute(frame.filePath) ? path.relative(cwd, frame.filePath) : frame.filePath;
+  return `${file}:${frame.line}`;
 }
 
 const MAX_RECEIVED = 2000; // chars of unexpected input echoed back
